@@ -1,0 +1,99 @@
+# Builds the theory book (docs/) and publishes it on GitHub Pages.
+# Pull requests run the same checks and build, without publishing.
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "crates/**"
+      - "python/**"
+      - "tests/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "crates/**"
+      - "python/**"
+      - "tests/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # mdbook-katex 0.10.0 is built against mdBook 0.5.3; the two are pinned together.
+  MDBOOK_VERSION: "0.5.3"
+  # sha256 that GitHub publishes for mdbook-v0.5.3-x86_64-unknown-linux-gnu.tar.gz.
+  MDBOOK_SHA256: "e2fd508a4fac06cbaa9f88b97d27bdc3b55a08946304ca845879fe26a3699e11"
+  MDBOOK_KATEX_VERSION: "0.10.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check labels, references, anchors and every formula
+        run: deno run --allow-read --allow-env --allow-net=registry.npmjs.org docs/check.ts --katex
+
+      - name: Install mdBook
+        run: |
+          archive="mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/$archive"
+          echo "${MDBOOK_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Restore mdbook-katex
+        id: katex-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/mdbook-katex
+          key: mdbook-katex-${{ env.MDBOOK_KATEX_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install mdbook-katex
+        if: steps.katex-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked mdbook-katex --version "$MDBOOK_KATEX_VERSION"
+
+      - name: Build the book, failing on any warning
+        run: |
+          mdbook build docs 2>&1 | tee "$RUNNER_TEMP/mdbook.log"
+          if grep -E "WARN|ERROR" "$RUNNER_TEMP/mdbook.log"; then exit 1; fi
+
+      - name: Check the formulas in the built book
+        run: deno run --allow-read docs/check.ts --book
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/book
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

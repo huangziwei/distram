@@ -1,0 +1,15 @@
+[book]
+title = "distram: theory"
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[preprocessor.katex]
+after = ["links"]
+
+[output.html]
+git-repository-url = "https://github.com/huangziwei/distram"
+edit-url-template = "https://github.com/huangziwei/distram/edit/main/docs/{path}"
+site-url = "/distram/"
